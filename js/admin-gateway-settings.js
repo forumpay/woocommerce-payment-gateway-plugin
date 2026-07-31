@@ -3,6 +3,82 @@ jQuery(document).ready(function($) {
   const apiUrl = gatewaySettings.apiUrl;
   const nonce = gatewaySettings.nonce;
 
+  const SECRET_MASK = '******';
+  const $apiEnvField = $('#woocommerce_forumpay_api_url');
+  const $apiUrlOverrideField = $('#woocommerce_forumpay_api_url_override');
+  const $apiUserField = $('#woocommerce_forumpay_api_user');
+  const $apiSecretField = $('#woocommerce_forumpay_api_key');
+
+  function normalizeUrl(url) {
+    url = (url || '').trim();
+    if (!url) {
+      return '';
+    }
+
+    return url.replace(/\/+$/, '').toLowerCase();
+  }
+
+  const savedApiEnv = normalizeUrl($apiEnvField.val());
+  const savedOverride = normalizeUrl($apiUrlOverrideField.val());
+
+  const $credentialNotice = $('<p id="forumpay-api-url-change-notice" class="description" style="display:none; color:#d63638;">Enter your API Secret to change the API environment.</p>');
+  $apiSecretField.closest('td').append($credentialNotice);
+
+  function apiEnvChanged(env) {
+    return normalizeUrl(env) !== savedApiEnv;
+  }
+
+  function overrideChanged(override) {
+    return normalizeUrl(override) !== savedOverride;
+  }
+
+  function secretFieldValue() {
+    return ($apiSecretField.val() || '').trim();
+  }
+
+  function envOrOverrideChanged() {
+    return apiEnvChanged($apiEnvField.val()) || overrideChanged($apiUrlOverrideField.val());
+  }
+
+  function needsRealSecretForEnvChange() {
+    if (!envOrOverrideChanged()) {
+      return false;
+    }
+    const secret = secretFieldValue();
+    return secret === '' || secret === SECRET_MASK;
+  }
+
+  function getPingPayload(webhookUrl) {
+    return {
+      apiEnv: $apiEnvField.val(),
+      apiKey: $apiUserField.val(),
+      apiSecret: secretFieldValue(),
+      apiUrlOverride: $apiUrlOverrideField.val(),
+      webhookUrl: webhookUrl,
+      forumpay_nonce: nonce,
+    };
+  }
+
+  function updateTestButtonState() {
+    const webhookUrlField = $(`#woocommerce_${gatewayId}_webhook_url`);
+    const testWebhookButton = $('#woocommerce_forumpay_test_webhook');
+    const apiTestButton = $('#woocommerce_forumpay_api_test');
+    const autoconfigureButton = $('#woocommerce_forumpay_autoconfigure_webhook');
+    const envChangeNeedsSecret = needsRealSecretForEnvChange();
+    const webhookEmpty = webhookUrlField.val().trim() === '';
+
+    testWebhookButton.prop('disabled', webhookEmpty || envChangeNeedsSecret);
+    apiTestButton.prop('disabled', envChangeNeedsSecret);
+    autoconfigureButton.prop('disabled', envChangeNeedsSecret);
+    $credentialNotice.toggle(envChangeNeedsSecret);
+  }
+
+  $apiEnvField.on('change', updateTestButtonState);
+  $apiUrlOverrideField.on('change input', updateTestButtonState);
+  $apiSecretField.on('input change', updateTestButtonState);
+
+  updateTestButtonState();
+
   // Initialize dialog for messages
   var $dialog = $('<div id="forumpay-dialog" title="ForumPay Notification" style="display: none;"></div>').appendTo('body');
   $dialog.dialog({
@@ -61,18 +137,6 @@ jQuery(document).ready(function($) {
     }
   }
 
-  // Update test button state based on webhook URL field value
-  function updateTestButtonState() {
-    const webhookUrlField = $(`#woocommerce_${gatewayId}_webhook_url`);
-    const testButton = $('#woocommerce_forumpay_test_webhook');
-    
-    if (webhookUrlField.val().trim() === '') {
-      testButton.prop('disabled', true);
-    } else {
-      testButton.prop('disabled', false);
-    }
-  }
-
   // Test webhook functionality (only tests, doesn't change value)
   function testWebhook() {
     const webhookUrl = $(`#woocommerce_${gatewayId}_webhook_url`).val().trim();
@@ -98,17 +162,10 @@ jQuery(document).ready(function($) {
       headers: {
         'X-WP-Nonce': nonce,
       },
-      data: JSON.stringify({
-        apiEnv: $('#woocommerce_forumpay_api_url').val(),
-        apiKey: $('#woocommerce_forumpay_api_user').val(),
-        apiSecret: $('#woocommerce_forumpay_api_key').val(),
-        apiUrlOverride: $('#woocommerce_forumpay_api_url_override').val(),
-        webhookUrl: webhookUrl,
-        forumpay_nonce: nonce,
-      }),
+      data: JSON.stringify(getPingPayload(webhookUrl)),
       success: function(response) {
-        $button.prop('disabled', false);
         $button.text(originalText);
+        updateTestButtonState();
 
         const {webhookSuccess, webhookPingResponse, message} = response || {};
         const {status, duration, webhookUrl: responseWebhookUrl, responseCode, responseBody} = webhookPingResponse || {};
@@ -138,8 +195,8 @@ jQuery(document).ready(function($) {
           </div>`);
       },
       error: function(error) {
-        $button.prop('disabled', false);
         $button.text(originalText);
+        updateTestButtonState();
 
         var message = error?.responseJSON?.message ?? "Unknown error occurred. Please contact support.";
 
@@ -167,17 +224,10 @@ jQuery(document).ready(function($) {
       headers: {
           'X-WP-Nonce': nonce,
       },
-      data: JSON.stringify({
-        apiEnv: $('#woocommerce_forumpay_api_url').val(),
-        apiKey: $('#woocommerce_forumpay_api_user').val(),
-        apiSecret: $('#woocommerce_forumpay_api_key').val(),
-        apiUrlOverride: $('#woocommerce_forumpay_api_url_override').val(),
-        webhookUrl: $('#woocommerce_forumpay_webhook_url').val(),
-        forumpay_nonce: nonce,
-      }),
+      data: JSON.stringify(getPingPayload($(`#woocommerce_${gatewayId}_webhook_url`).val())),
       success: function(response) {
-        $button.prop('disabled', false);
         $button.text(originalText);
+        updateTestButtonState();
 
         const {message} = response || {};
 
@@ -198,8 +248,8 @@ jQuery(document).ready(function($) {
         showDialog('API Test Results', content);
       },
       error: function(error) {
-        $button.prop('disabled', false);
         $button.text(originalText);
+        updateTestButtonState();
 
         var message = error?.responseJSON?.message ?? "Unknown error occurred. Please contact support.";
 
@@ -252,14 +302,7 @@ jQuery(document).ready(function($) {
         headers: {
           'X-WP-Nonce': nonce,
         },
-        data: JSON.stringify({
-          apiEnv: $('#woocommerce_forumpay_api_url').val(),
-          apiKey: $('#woocommerce_forumpay_api_user').val(),
-          apiSecret: $('#woocommerce_forumpay_api_key').val(),
-          apiUrlOverride: $('#woocommerce_forumpay_api_url_override').val(),
-          webhookUrl: urlInfo.url,
-          forumpay_nonce: nonce,
-        }),
+        data: JSON.stringify(getPingPayload(urlInfo.url)),
         success: function(response) {
           completedTests++;
           
@@ -320,7 +363,7 @@ jQuery(document).ready(function($) {
     
     // Function to show final results
     function showFinalResults() {
-      $button.prop('disabled', false);
+      updateTestButtonState();
       
       if (workingUrl) {
         $button.text('Webhook Configured!');
@@ -361,9 +404,9 @@ jQuery(document).ready(function($) {
       
       // Reset button after delay
       setTimeout(function() {
-        $button.prop('disabled', false);
         $button.text(originalText);
         $button.removeClass('button-primary button-secondary').addClass('button-secondary');
+        updateTestButtonState();
       }, 3000);
     }
   }

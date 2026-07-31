@@ -4,6 +4,7 @@ namespace ForumPay\PaymentGateway\WoocommercePlugin\Model\Payment;
 
 use ForumPay\PaymentGateway\PHPClient\Http\Exception\ApiExceptionInterface;
 use ForumPay\PaymentGateway\PHPClient\Response\RequestKycResponse;
+use ForumPay\PaymentGateway\WoocommercePlugin\Exception\ForumPayException;
 use ForumPay\PaymentGateway\WoocommercePlugin\ForumPayPaymentGateway;
 use ForumPay\PaymentGateway\PHPClient\Response\GetTransactions\TransactionInvoice;
 use ForumPay\PaymentGateway\PHPClient\PaymentGatewayApi;
@@ -92,10 +93,19 @@ class ForumPay
         string $webhookUrl
     ): PingResponse
     {
-         return $this->initApiClient(
-            empty($apiUrlOverride) ? $apiEnv : $apiUrlOverride,
-            $apiKey,
-            $apiSecret,
+        $apiUrl = trim(empty($apiUrlOverride) ? $apiEnv : $apiUrlOverride);
+        if ($apiUrl === '') {
+            throw new ForumPayException(
+                __('Invalid API environment URL.', 'forumpay')
+            );
+        }
+
+        $credentials = $this->gateway->resolveCredentials($apiEnv, $apiUrlOverride, $apiKey, $apiSecret);
+
+        return $this->initApiClient(
+            $apiUrl,
+            $credentials['apiUser'],
+            $credentials['apiSecret'],
         )->ping($webhookUrl);
     }
 

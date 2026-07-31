@@ -10,6 +10,7 @@ use ForumPay\PaymentGateway\WoocommercePlugin\Model\Payment\ForumPay;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\Payment\OrderManager;
 use ForumPay\PaymentGateway\WoocommercePlugin\Logger\PrivateTokenMasker;
 use ForumPay\PaymentGateway\WoocommercePlugin\Logger\WcPsrLoggerAdapter;
+use ForumPay\PaymentGateway\WoocommercePlugin\Exception\ForumPayException;
 use WC_Admin_Settings;
 use WC_Logger;
 use WC_Order;
@@ -22,6 +23,12 @@ use WC_Payment_Gateway;
  */
 class ForumPayPaymentGateway extends WC_Payment_Gateway
 {
+    private const API_SECRET_MASK = '******';
+
+    private const API_ENV_PRODUCTION = 'https://api.forumpay.com/pay/v2/';
+
+    private const API_ENV_SANDBOX = 'https://sandbox.api.forumpay.com/pay/v2/';
+
     /**
      * @var string
      */
@@ -380,20 +387,27 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
                 'title' => __('Environment', 'forumpay'),
                 'description' => __('ForumPay environment', 'forumpay'),
                 'type' => 'select',
-                'default' => 'https://api.forumpay.com/pay/v2/',
+                'default' => self::API_ENV_PRODUCTION,
                 'options' => array(
-                    'https://api.forumpay.com/pay/v2/' => 'Production',
-                    'https://sandbox.api.forumpay.com/pay/v2/' => 'Sandbox',
+                    self::API_ENV_PRODUCTION => 'Production',
+                    self::API_ENV_SANDBOX => 'Sandbox',
                 ),
             ),
             'api_user' => array(
                 'title' => __('API User', 'forumpay'),
                 'type' => 'text',
+                'custom_attributes' => array(
+                    'required' => 'required',
+                ),
                 'description' => __('You can generate API key in your ForumPay Account.', 'forumpay')
             ),
             'api_key' => array(
                 'title' => __('API Secret', 'forumpay'),
-                'type' => 'password',
+                'type' => 'credential',
+                'input_type' => 'password',
+                'custom_attributes' => array(
+                    'required' => 'required',
+                ),
                 'description' => __('You can generate API secret in your ForumPay Account.', 'forumpay')
             ),
             'pos_id' => array(
@@ -562,9 +576,17 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
      * @return mixed
      */
     public function validate_api_key_field($key, $value) {
-        $value = trim($value);
+        $value = trim((string) $value);
         $requiredErrorMessage = __('API Secret field is required.', 'forumpay');
-        if (empty($value)) {
+
+        if ($value === self::API_SECRET_MASK) {
+            $stored = $this->getMerchantApiSecret();
+            if ($stored !== '') {
+                return $stored;
+            }
+        }
+
+        if ($value === '' || $value === self::API_SECRET_MASK) {
             WC_Admin_Settings::add_error($requiredErrorMessage);
             throw new \Exception($requiredErrorMessage);
         }
@@ -716,6 +738,28 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
     }
 
     /**
+     * Add validation rule to Environment field
+     *
+     * @param $key
+     * @param $value
+     * @return mixed
+     */
+    public function validate_api_url_field($key, $value)
+    {
+        $value = trim((string) $value);
+
+        foreach ([self::API_ENV_PRODUCTION, self::API_ENV_SANDBOX] as $allowed) {
+            if ($this->normalizeOverrideUrl($allowed) === $this->normalizeOverrideUrl($value)) {
+                return $allowed;
+            }
+        }
+
+        $errorMessage = __('Invalid API environment URL.', 'forumpay');
+        WC_Admin_Settings::add_error($errorMessage);
+        throw new \Exception($errorMessage);
+    }
+
+    /**
      * Add validation rule to Custom environment URL field
      *
      * @param $key
@@ -772,6 +816,27 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
         $this->generate_settings_html();
         echo '</table>';
 
+    }
+
+    public function process_admin_options()
+    {
+        $postData = $this->get_post_data();
+
+        $postedApiEnv = trim((string) ($postData[$this->get_field_key('api_url')] ?? ''));
+        $postedOverride = trim((string) ($postData[$this->get_field_key('api_url_override')] ?? ''));
+        $postedSecret = $this->normalizeRequestedSecret(
+            (string) ($postData[$this->get_field_key('api_key')] ?? '')
+        );
+
+        if ($this->requiresExplicitSecret($postedApiEnv, $postedOverride) && $postedSecret === '') {
+            WC_Admin_Settings::add_error(
+                __('Enter your API Secret to change the API environment.', 'forumpay')
+            );
+
+            return false;
+        }
+
+        return parent::process_admin_options();
     }
 
     /**
@@ -1030,6 +1095,86 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
         return $this->fp_api_url_override;
     }
 
+    /** Trim, lowercase, strip trailing slashes. */
+    private function normalizeOverrideUrl(string $url): string
+    {
+        return rtrim(strtolower(trim($url)), '/');
+    }
+
+    /** True when api env or override differs from the saved value (including cleared). */
+    private function requiresExplicitSecret(string $requestedApiEnv, string $requestedOverride): bool
+    {
+        $overrideChanged =
+            $this->normalizeOverrideUrl($requestedOverride) !== $this->normalizeOverrideUrl($this->getApiUrlOverride());
+
+        $envChanged =
+            $this->normalizeOverrideUrl($requestedApiEnv) !== $this->normalizeOverrideUrl($this->fp_api_url);
+
+        return $overrideChanged || $envChanged;
+    }
+
+    private function isAllowedApiEnv(string $apiEnv): bool
+    {
+        $normalized = $this->normalizeOverrideUrl($apiEnv);
+
+        foreach ([self::API_ENV_PRODUCTION, self::API_ENV_SANDBOX] as $allowed) {
+            if ($this->normalizeOverrideUrl($allowed) === $normalized) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Treat ****** as not provided. */
+    private function normalizeRequestedSecret(string $secret): string
+    {
+        $secret = trim($secret);
+
+        return $secret === self::API_SECRET_MASK ? '' : $secret;
+    }
+
+    /**
+     * @return array{apiUser: string, apiSecret: string}
+     * @throws ForumPayException
+     */
+    public function resolveCredentials(
+        string $apiEnv,
+        string $requestedOverride,
+        string $requestedUser,
+        string $requestedSecret
+    ): array {
+        if (!$this->isAllowedApiEnv($apiEnv)) {
+            throw new ForumPayException(
+                __('Invalid API environment URL.', 'forumpay')
+            );
+        }
+
+        $requestedUser = trim($requestedUser);
+        $rawSecret = trim($requestedSecret);
+
+        if ($requestedUser === '') {
+            throw new ForumPayException(__('API User is required.', 'forumpay'));
+        }
+        if ($rawSecret === '') {
+            throw new ForumPayException(__('API Secret is required.', 'forumpay'));
+        }
+
+        $isMask = $rawSecret === self::API_SECRET_MASK;
+        if ($this->requiresExplicitSecret($apiEnv, $requestedOverride) && $isMask) {
+            throw new ForumPayException(
+                __('Enter your API Secret to change the API environment.', 'forumpay')
+            );
+        }
+
+        $apiSecret = $isMask ? $this->getMerchantApiSecret() : $rawSecret;
+        if ($apiSecret === '') {
+            throw new ForumPayException(__('API Secret is required.', 'forumpay'));
+        }
+
+        return ['apiUser' => $requestedUser, 'apiSecret' => $apiSecret];
+    }
+
     /**
      * @return string
      */
@@ -1044,6 +1189,46 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
     public function getInstallationId(): ?string
     {
         return $this->fp_installation_id;
+    }
+
+    /**
+     * Generate credential field that shows a mask instead of the stored secret
+     */
+    public function generate_credential_html($key, $data)
+    {
+        $field_key = $this->get_field_key($key);
+        $defaults = array(
+            'input_type'        => 'text',
+            'desc_tip'          => false,
+            'custom_attributes' => array(),
+        );
+        $data = wp_parse_args($data, $defaults);
+
+        $value = $this->get_option($key) !== '' ? self::API_SECRET_MASK : '';
+
+        ob_start();
+        ?>
+        <tr valign="top">
+            <th scope="row" class="titledesc">
+                <label for="<?php echo esc_attr($field_key); ?>"><?php echo wp_kses_post($data['title']); ?></label>
+            </th>
+            <td class="forminp">
+                <fieldset>
+                    <input
+                        class="input-text regular-input"
+                        type="<?php echo esc_attr($data['input_type']); ?>"
+                        name="<?php echo esc_attr($field_key); ?>"
+                        id="<?php echo esc_attr($field_key); ?>"
+                        value="<?php echo esc_attr($value); ?>"
+                        autocomplete="off"
+                        <?php echo $this->get_custom_attribute_html($data); ?>
+                    />
+                    <?php echo $this->get_description_html($data); ?>
+                </fieldset>
+            </td>
+        </tr>
+        <?php
+        return ob_get_clean();
     }
 
     /**

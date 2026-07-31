@@ -51,14 +51,15 @@ class Ping
 
             try {
                 $apiEnv = $request->getRequired('apiEnv', true);
-                $apiKey = $request->getRequired('apiKey', true);
-                $apiSecret = $request->getRequired('apiSecret', true);
                 $apiUrlOverride = $request->getRequired('apiUrlOverride', true);
                 $webhookUrl = $request->getRequired('webhookUrl', true);
             } catch (\InvalidArgumentException $e) {
                 $this->logger->error($e->getMessage(), $e->getTrace());
                 throw new ForumPayException('There has been an error, check WooCommerce logs for more.');
             }
+
+            $apiKey = (string) $request->get('apiKey', '', true);
+            $apiSecret = (string) $request->get('apiSecret', '', true);
 
             $response = $this->forumPay->ping($apiEnv, $apiKey, $apiSecret, $apiUrlOverride, $webhookUrl);
 
@@ -87,6 +88,9 @@ class Ping
             }
 
             return new \ForumPay\PaymentGateway\WoocommercePlugin\Model\Data\Ping('OK');
+        } catch (ForumPayException $e) {
+            $this->logger->error($e->getMessage(), $e->getTrace());
+            throw $e;
         } catch (InvalidApiResponseException $e) {
             $this->logger->logApiException($e);
             throw new ForumPayHttpException($e->getMessage(), $e->getCfRayId(), intval(0));
