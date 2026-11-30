@@ -30,7 +30,6 @@ class Ping
 
     /**
      * Ping DTO constructor
-     *
      */
     public function __construct(
         string $message,
@@ -43,8 +42,6 @@ class Ping
     }
 
     /**
-     * Return empty array
-     *
      * @return array
      */
     public function toArray(): array

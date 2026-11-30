@@ -11,6 +11,7 @@ use ForumPay\PaymentGateway\WoocommercePlugin\Model\Payment\OrderManager;
 use ForumPay\PaymentGateway\WoocommercePlugin\Logger\PrivateTokenMasker;
 use ForumPay\PaymentGateway\WoocommercePlugin\Logger\WcPsrLoggerAdapter;
 use ForumPay\PaymentGateway\WoocommercePlugin\Exception\ForumPayException;
+use ForumPay\PaymentGateway\WoocommercePlugin\Model\UrlValidator;
 use WC_Admin_Settings;
 use WC_Logger;
 use WC_Order;
@@ -128,7 +129,8 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
         $this->fp_api_url = $this->settings['api_url'] ?? '';
         $this->fp_api_user = $this->settings['api_user'] ?? '';
         $this->fp_api_key = $this->settings['api_key'] ?? '';
-        $this->fp_webhook_url = empty($this->settings['webhook_url'] ?? '') ? null : $this->settings['webhook_url'];
+        $webhookUrl = trim((string) ($this->settings['webhook_url'] ?? ''));
+        $this->fp_webhook_url = $webhookUrl === '' ? null : $webhookUrl;
 
         $this->fp_accept_zero_confirmations = ($this->settings['accept_zero_confirmations'] ?? 'no') === 'yes';
         $this->fp_accept_underpayment = [
@@ -148,7 +150,7 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
         ];
         $this->fp_network_processing_fee_paid_by = $this->settings['network_processing_fee_paid_by'] ?? 'payer';
 
-        $this->fp_api_url_override = $this->settings['api_url_override'] ?? '';
+        $this->fp_api_url_override = trim((string) ($this->settings['api_url_override'] ?? ''));
         $this->fp_currency = get_woocommerce_currency();
 
         if (version_compare(WOOCOMMERCE_VERSION, '3.0.0', '>=')) {
@@ -424,7 +426,7 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
                 'title' => __('Webhook URL', 'forumpay'),
                 'type' => 'webhook_with_button',
                 'description' => sprintf(
-                    __('Optional: This URL should point to the endpoint that will handle the webhook events.<br> Typically, it should be one of these formats:<br> <b><i>%s</i></b><br> <b><i>%s</i></b><br> This URL will override the default setting for your API keys on your ForumPay Account.<br> Ensure that the URL is publicly accessible and can handle the incoming webhook events securely.', 'forumpay'),
+                    __('Optional: This HTTPS URL should point to the endpoint that will handle the webhook events.<br> Typically, it should be one of these formats:<br> <b><i>%s</i></b><br> <b><i>%s</i></b><br> This URL will override the default setting for your API keys on your ForumPay Account.<br> Ensure that the URL is publicly accessible and can handle the incoming webhook events securely.', 'forumpay'),
                     str_replace('localhost', 'my-site', get_site_url()) . "/wp-json/wc-api/wc_forumpay?act=webhook",
                     str_replace('localhost', 'my-site', get_site_url()) . "/?wc-api=wc_forumpay&act=webhook"
                 )
@@ -437,7 +439,7 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
             'api_url_override' => array(
                 'title' => __('Custom environment URL', 'forumpay'),
                 'type' => 'text',
-                'description' => __('Optional: URL to the API server. This value will override the default setting. Only used for debugging.', 'forumpay')
+                'description' => __('Optional: HTTPS URL to the API server. This value will override the default setting. Only used for debugging.', 'forumpay')
             ),
             'ping_button' => array(
                 'title' => __('', 'forumpay'),
@@ -768,13 +770,14 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
      */
     public function validate_api_url_override_field($key, $value)
     {
-        $errorMessage = __('Custom environment URL must be valid URL.', 'forumpay');
+        $value = trim((string) $value);
 
-        if (empty($value)) {
+        if ($value === '') {
             return $value;
         }
 
-        if (filter_var($value, FILTER_VALIDATE_URL) === false) {
+        $errorMessage = UrlValidator::apiUrlError($value);
+        if ($errorMessage !== null) {
             WC_Admin_Settings::add_error($errorMessage);
             throw new \Exception($errorMessage);
         }
@@ -791,13 +794,14 @@ class ForumPayPaymentGateway extends WC_Payment_Gateway
      */
     public function validate_webhook_url_field($key, $value)
     {
-        $errorMessage = __('Custom webhook URL must be valid URL.', 'forumpay');
+        $value = trim((string) $value);
 
-        if (empty($value)) {
+        if ($value === '') {
             return $value;
         }
 
-        if (filter_var($value, FILTER_VALIDATE_URL) === false) {
+        $errorMessage = UrlValidator::webhookUrlError($value);
+        if ($errorMessage !== null) {
             WC_Admin_Settings::add_error($errorMessage);
             throw new \Exception($errorMessage);
         }

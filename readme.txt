@@ -4,8 +4,8 @@ Contributors: forumpay
 Tags: cryptocurrency, gateway, payment, woocommerce
 Requires at least: 6.2
 Tested up to: 6.8
-Requires PHP: 7.4
-Stable tag: 2.8.0
+Requires PHP: 8.0
+Stable tag: 2.9.0
 License: GPLv2 or later
 
 ForumPay Payment Gateway Module for Woocommerce
@@ -241,8 +241,3 @@ Select the downloaded ForumPay module .zip file.
 
 1. Order checkout currency selection
 2. Order checkout wallet QR code
-
-== Changelog ==
-
-= 2.1.3 =
-* Plugin released.

@@ -8,7 +8,6 @@ use ForumPay\PaymentGateway\WoocommercePlugin\Logger\ForumPayLogger;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\Data\WebhookPingResponse;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\Payment\ForumPay;
 use ForumPay\PaymentGateway\WoocommercePlugin\Request;
-use ForumPay\PaymentGateway\PHPClient\Http\Exception\ApiErrorException;
 use ForumPay\PaymentGateway\PHPClient\Http\Exception\InvalidApiResponseException;
 use ForumPay\PaymentGateway\PHPClient\Http\Exception\ApiExceptionInterface;
 use ForumPay\PaymentGateway\PHPClient\Http\Exception\InvalidResponseStatusCodeException;
@@ -66,28 +65,16 @@ class Ping
             $this->logger->debug('Ping response.', ['response' => $response->toArray()]);
             $this->logger->info('Ping entrypoint finished.');
 
-            $webhookPingResult = $response->getWebhookResult();
+            $webhookPing = WebhookPingResponse::fromArray($response->getWebhookResult());
+            $webhookSuccess = $webhookPing
+                ? $webhookPing->resolveSuccess(wp_hash($this->forumPay->getInstanceIdentifier()))
+                : null;
 
-            if ($webhookPingResult) {
-                $webhookPing = new WebhookPingResponse(
-                    $webhookPingResult['status'],
-                    $webhookPingResult['duration'],
-                    $webhookPingResult['webhook_url'],
-                    $webhookPingResult['response_code'],
-                    json_decode($webhookPingResult['response_body'])->message ?? $webhookPingResult['response_body'],
-                );
-
-                $webhookSuccess = $webhookPingResult['status'] === 'ok'
-                    && hash_equals(wp_hash($this->forumPay->getInstanceIdentifier()), $webhookPing->getResponseBody());
-
-                return new \ForumPay\PaymentGateway\WoocommercePlugin\Model\Data\Ping(
-                    'OK',
-                    $webhookSuccess ? 'OK' : 'FAILED',
-                    $webhookPing
-                );
-            }
-
-            return new \ForumPay\PaymentGateway\WoocommercePlugin\Model\Data\Ping('OK');
+            return new \ForumPay\PaymentGateway\WoocommercePlugin\Model\Data\Ping(
+                'OK',
+                $webhookSuccess,
+                $webhookPing
+            );
         } catch (ForumPayException $e) {
             $this->logger->error($e->getMessage(), $e->getTrace());
             throw $e;
@@ -96,10 +83,10 @@ class Ping
             throw new ForumPayHttpException($e->getMessage(), $e->getCfRayId(), intval(0));
         } catch (InvalidResponseStatusCodeException $e) {
             $this->logger->logApiException($e);
-            throw new ForumPayHttpException($e->getMessage(), $e->getCfRayId(),$e->getResponseStatusCode() ?? 500);
+            throw new ForumPayHttpException($e->getMessage(), $e->getCfRayId(), $e->getResponseStatusCode() ?? 500);
         } catch (ApiExceptionInterface $e) {
             $this->logger->logApiException($e);
-            throw new ForumPayHttpException($e->getMessage(), $e->getCfRayId(),$e->getCode() ?? 500);
+            throw new ForumPayHttpException($e->getMessage(), $e->getCfRayId(), $e->getCode() ?? 500);
         } catch (\Exception $e) {
             $this->logger->critical($e->getMessage(), $e->getTrace());
             throw new \Exception($e->getMessage(), 500, $e);

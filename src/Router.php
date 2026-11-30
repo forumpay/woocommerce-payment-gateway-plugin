@@ -17,6 +17,7 @@ use ForumPay\PaymentGateway\WoocommercePlugin\Model\Payment\OrderManager;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\Ping;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\RestoreCart;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\StartPayment;
+use ForumPay\PaymentGateway\WoocommercePlugin\Model\TestCredentials;
 use ForumPay\PaymentGateway\WoocommercePlugin\Model\Webhook;
 
 /**
@@ -71,6 +72,7 @@ class Router
     {
         $this->routes = [
             'ping' => new Ping($this->forumPay, $this->logger),
+            'testCredentials' => new TestCredentials($this->forumPay, $this->logger),
             'currencies' => new GetCurrencyList($this->forumPay, $this->logger),
             'getRate' => new GetCurrencyRate($this->forumPay, $this->logger),
             'getRates' => new GetCurrencyRates($this->forumPay, $this->logger),
@@ -94,7 +96,7 @@ class Router
     {
         try {
             $routePrecheck = filter_input(INPUT_GET, 'act', FILTER_SANITIZE_STRING);
-            if (in_array($routePrecheck, ['webhook', 'ping', 'syncPayment'])) {
+            if (in_array($routePrecheck, ['webhook', 'ping', 'syncPayment', 'testCredentials'])) {
                 $route = $routePrecheck;
             } else {
                 $route = $request->getRequired('act', true);
@@ -122,10 +124,21 @@ class Router
             );
         } catch (ForumPayHttpException $e) {
             return $this->serializeError($e);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                'Unhandled exception while executing request.',
+                [
+                    'exception' => get_class($e),
+                    'message' => $e->getMessage(),
+                    'code' => $e->getCode(),
+                    'file' => $e->getFile(),
+                    'line' => $e->getLine(),
+                ]
+            );
+
             return $this->serializeError(
                 new ForumPayHttpException(
-                    $e->getMessage(),
+                    __('An unexpected error occurred. Please try again later or contact the merchant.', 'forumpay'),
                     '',
                     $e->getCode(),
                     ForumPayHttpException::HTTP_INTERNAL_ERROR,
@@ -147,7 +160,7 @@ class Router
             return;
         }
 
-        if (in_array($route, ['ping', 'syncPayment'], true)) {
+        if (in_array($route, ['ping', 'syncPayment', 'testCredentials'], true)) {
             $this->orderManager->validateAdminAccess();
             return;
         }

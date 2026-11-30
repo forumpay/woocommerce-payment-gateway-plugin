@@ -2,7 +2,9 @@
 
 namespace ForumPay\PaymentGateway\WoocommercePlugin\Exception;
 
+use ForumPay\PaymentGateway\PHPClient\Http\Exception\ApiErrorException;
 use ForumPay\PaymentGateway\PHPClient\Http\Exception\ApiExceptionInterface;
+use ForumPay\PaymentGateway\PHPClient\Http\Exception\InvalidResponseStatusCodeException;
 
 /**
  * ForumPay plugin HTTP exception
@@ -21,13 +23,10 @@ class ApiHttpException extends ForumPayHttpException
         $code = 0,
         $httpCode = ForumPayHttpException::HTTP_BAD_REQUEST
     ) {
-        $pos = strrpos(get_class($cause), '\\');
-        $message = sprintf(
-            "[%s] %s",
-            $pos === false ? get_class($cause) : substr(get_class($cause), $pos + 1),
-            $cause->getMessage()
-        );
+        $message = $cause instanceof ApiErrorException || $cause instanceof InvalidResponseStatusCodeException
+            ? $cause->getMessage()
+            : __('The payment provider could not process the request. Please try again later.', 'forumpay');
 
-        parent::__construct($message, $cause->getCfRayId() ,$code, $httpCode);
+        parent::__construct($message, $cause->getCfRayId(), $code, $httpCode);
     }
 }
